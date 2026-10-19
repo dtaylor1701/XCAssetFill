@@ -27,12 +27,33 @@ public struct ImageFileType: Sendable {
   public static let tiff = ImageFileType(type: .tiff, fileExtension: "tiff")
 }
 
-public enum ImageConverterError: Error {
+public enum ImageConverterError: LocalizedError {
   case pdfNotFound
   case pdfEmpty
+  /// The source file couldn't be decoded as an image.
+  case sourceNotAnImage
   case graphicsContextError
   case imageCreationError
   case imageDestinationError
+
+  /// Whether the error is about the source file rather than writing the output.
+  public var isSourceProblem: Bool {
+    switch self {
+    case .pdfNotFound, .pdfEmpty, .sourceNotAnImage: true
+    case .graphicsContextError, .imageCreationError, .imageDestinationError: false
+    }
+  }
+
+  public var errorDescription: String? {
+    switch self {
+    case .pdfNotFound: "It isn't a readable PDF."
+    case .pdfEmpty: "The PDF has no pages."
+    case .sourceNotAnImage: "It isn't a PNG, JPEG or PDF image."
+    case .graphicsContextError: "The image couldn't be drawn at the requested size."
+    case .imageCreationError: "The resized image couldn't be created."
+    case .imageDestinationError: "The resized image couldn't be saved."
+    }
+  }
 }
 
 public enum ImageConverter {
@@ -129,7 +150,7 @@ public enum ImageConverter {
     guard let imageSource = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
       let sourceImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil)
     else {
-      throw ImageConverterError.imageCreationError
+      throw ImageConverterError.sourceNotAnImage
     }
 
     let targetWidth = Int(width * scale)
