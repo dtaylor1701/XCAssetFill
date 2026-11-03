@@ -1,117 +1,116 @@
-import Testing
-import Foundation
 import CoreGraphics
+import Foundation
 import ImageIO
+import Testing
 @testable import XCAFillLibrary
 
-@Suite("XCAFill Tests")
+@Suite("XCAssetFill Orchestration Tests")
 struct XCAFillTests {
-    @Test func example() {
-        // Basic test to verify it builds and runs
-        #expect(true)
+  @Test func fillReturnsTheNumberOfImagesWrittenForMacCatalog() throws {
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let iconSet = tempDir.appendingPathComponent("AppIcon.appiconset")
+    try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let sourceURL = tempDir.appendingPathComponent("source.png")
+    try TestImageHelper.createTestPNG(at: sourceURL, width: 64, height: 64)
+
+    let contents = """
+    {"images":[{"idiom":"mac","scale":"1x","size":"16x16"},{"idiom":"mac","scale":"2x","size":"16x16"}],"info":{"author":"xcode","version":1}}
+    """
+    try Data(contents.utf8).write(to: iconSet.appendingPathComponent("Contents.json"))
+
+    let written = try XCAssetFill.fill(assetsFolderURL: iconSet, sourceIconURL: sourceURL)
+
+    #expect(written == 2)
+    let pngs = try FileManager.default.contentsOfDirectory(atPath: iconSet.path).filter { $0.hasSuffix(".png") }
+    #expect(pngs.count == 2)
+
+    // Verify Contents.json was updated with filenames
+    let updatedData = try Data(contentsOf: iconSet.appendingPathComponent("Contents.json"))
+    let updatedContents = try JSONDecoder().decode(Contents.self, from: updatedData)
+    #expect(updatedContents.images[0].filename == "mac_16x16_1x.png")
+    #expect(updatedContents.images[1].filename == "mac_16x16_2x.png")
+  }
+
+  @Test func fillGeneratesImagesFromPDFMaster() throws {
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let iconSet = tempDir.appendingPathComponent("AppIcon.appiconset")
+    try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let pdfSourceURL = tempDir.appendingPathComponent("source.pdf")
+    try TestImageHelper.createTestPDF(at: pdfSourceURL, width: 512, height: 512)
+
+    let contents = """
+    {
+      "images": [
+        {"idiom": "iphone", "scale": "2x", "size": "20x20"},
+        {"idiom": "iphone", "scale": "3x", "size": "20x20"},
+        {"idiom": "watch", "platform": "watchos", "scale": "2x", "size": "24x24"},
+        {"idiom": "universal", "platform": "ios", "size": "1024x1024"}
+      ],
+      "info": {"author": "xcode", "version": 1}
     }
+    """
+    try Data(contents.utf8).write(to: iconSet.appendingPathComponent("Contents.json"))
 
-    @Test func testConvertImage() throws {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
+    let written = try XCAssetFill.fill(assetsFolderURL: iconSet, sourceIconURL: pdfSourceURL)
+    #expect(written == 4)
 
-        let sourceURL = tempDir.appendingPathComponent("source.png")
-        let destURL = tempDir.appendingPathComponent("dest.png")
+    // Verify 4 PNGs generated with proper dimensions
+    let updatedData = try Data(contentsOf: iconSet.appendingPathComponent("Contents.json"))
+    let updatedContents = try JSONDecoder().decode(Contents.self, from: updatedData)
 
-        // Create a simple test PNG image
-        let width = 100
-        let height = 100
-        guard let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-            let cgImage = context.makeImage(),
-            let destination = CGImageDestinationCreateWithURL(sourceURL as CFURL, "public.png" as CFString, 1, nil)
-        else {
-            #expect(Bool(false), "Failed to create source image")
-            return
-        }
-        CGImageDestinationAddImage(destination, cgImage, nil)
-        CGImageDestinationFinalize(destination)
+    for image in updatedContents.images {
+      let filename = try #require(image.filename)
+      let fileURL = iconSet.appendingPathComponent(filename)
+      #expect(FileManager.default.fileExists(atPath: fileURL.path))
 
-        #expect(FileManager.default.fileExists(atPath: sourceURL.path))
-
-        try ImageConverter.convertImage(
-            at: sourceURL,
-            to: destURL,
-            fileType: .png,
-            width: 50,
-            height: 50,
-            scale: 2.0,
-            paddingRatio: 0.0,
-            cornerRatio: 0.0
-        )
-
-        #expect(FileManager.default.fileExists(atPath: destURL.path))
+      let dims = try #require(TestImageHelper.imagePixelDimensions(at: fileURL))
+      let expectedW = Int(image.widthValue! * (image.scaleValue ?? 1.0))
+      let expectedH = Int(image.heightValue! * (image.scaleValue ?? 1.0))
+      #expect(dims.width == expectedW)
+      #expect(dims.height == expectedH)
     }
+  }
 
-    @Test func fillReturnsTheNumberOfImagesWritten() throws {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let iconSet = tempDir.appendingPathComponent("AppIcon.appiconset")
-        try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
+  @Test func unreadableSourceIsReportedAsASourceProblem() throws {
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+    let sourceURL = tempDir.appendingPathComponent("icon.png")
+    try Data("not an image".utf8).write(to: sourceURL)
 
-        let sourceURL = tempDir.appendingPathComponent("source.png")
-        guard let context = CGContext(
-            data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-            let cgImage = context.makeImage(),
-            let destination = CGImageDestinationCreateWithURL(sourceURL as CFURL, "public.png" as CFString, 1, nil)
-        else {
-            Issue.record("Failed to create source image")
-            return
-        }
-        CGImageDestinationAddImage(destination, cgImage, nil)
-        #expect(CGImageDestinationFinalize(destination))
-
-        let contents = """
-        {"images":[{"idiom":"mac","scale":"1x","size":"16x16"},{"idiom":"mac","scale":"2x","size":"16x16"}],"info":{"author":"xcode","version":1}}
-        """
-        try Data(contents.utf8).write(to: iconSet.appendingPathComponent("Contents.json"))
-
-        let written = try XCAssetFill.fill(assetsFolderURL: iconSet, sourceIconURL: sourceURL)
-
-        #expect(written == 2)
-        let pngs = try FileManager.default.contentsOfDirectory(atPath: iconSet.path).filter { $0.hasSuffix(".png") }
-        #expect(pngs.count == 2)
+    #expect(throws: ImageConverterError.sourceNotAnImage) {
+      try ImageConverter.convertImage(
+        at: sourceURL,
+        to: tempDir.appendingPathComponent("out.png"),
+        fileType: .png,
+        width: 16,
+        height: 16,
+        scale: 1,
+        paddingRatio: 0,
+        cornerRatio: 0
+      )
     }
+    #expect(ImageConverterError.sourceNotAnImage.isSourceProblem)
+    #expect(!ImageConverterError.imageDestinationError.isSourceProblem)
+  }
 
-    @Test func unreadableSourceIsReportedAsASourceProblem() throws {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-        let sourceURL = tempDir.appendingPathComponent("icon.png")
-        try Data("not an image".utf8).write(to: sourceURL)
+  @Test func fillReturnsZeroWhenContentsListsNoImages() throws {
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let iconSet = tempDir.appendingPathComponent("AppIcon.appiconset")
+    try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+    try Data(#"{"images":[],"info":{"author":"xcode","version":1}}"#.utf8)
+      .write(to: iconSet.appendingPathComponent("Contents.json"))
 
-        #expect(throws: ImageConverterError.sourceNotAnImage) {
-            try ImageConverter.convertImage(
-                at: sourceURL, to: tempDir.appendingPathComponent("out.png"), fileType: .png,
-                width: 16, height: 16, scale: 1, paddingRatio: 0, cornerRatio: 0
-            )
-        }
-        #expect(ImageConverterError.sourceNotAnImage.isSourceProblem)
-        #expect(!ImageConverterError.imageDestinationError.isSourceProblem)
-    }
+    let written = try XCAssetFill.fill(
+      assetsFolderURL: iconSet,
+      sourceIconURL: tempDir.appendingPathComponent("missing.png")
+    )
 
-    @Test func fillReturnsZeroWhenContentsListsNoImages() throws {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let iconSet = tempDir.appendingPathComponent("AppIcon.appiconset")
-        try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-        try Data(#"{"images":[],"info":{"author":"xcode","version":1}}"#.utf8).write(to: iconSet.appendingPathComponent("Contents.json"))
-
-        let written = try XCAssetFill.fill(assetsFolderURL: iconSet, sourceIconURL: tempDir.appendingPathComponent("missing.png"))
-
-        #expect(written == 0)
-    }
+    #expect(written == 0)
+  }
 }

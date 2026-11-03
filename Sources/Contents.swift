@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ContentsInfo: Codable {
+public struct ContentsInfo: Codable, Sendable {
   public var author: String
   public var version: Int
 
@@ -10,7 +10,7 @@ public struct ContentsInfo: Codable {
   }
 }
 
-public struct Contents: Codable {
+public struct Contents: Codable, Sendable {
   public var images: [Image]
   public var info: ContentsInfo?
 

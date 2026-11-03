@@ -1,15 +1,18 @@
 import CoreGraphics
 import Foundation
 
-public enum Idiom: String {
+public enum Idiom: String, Sendable, CaseIterable {
   case mac
   case iPhone = "iphone"
   case iPad = "ipad"
   case iOSMarketing = "ios-marketing"
+  case watch
+  case watchMarketing = "watch-marketing"
+  case tv
   case universal
 }
 
-public struct Image: Codable {
+public struct Image: Codable, Sendable {
   public var size: String
   public var scale: String?
   public var idiom: String

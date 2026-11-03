@@ -27,7 +27,7 @@ public struct ImageFileType: Sendable {
   public static let tiff = ImageFileType(type: .tiff, fileExtension: "tiff")
 }
 
-public enum ImageConverterError: LocalizedError {
+public enum ImageConverterError: LocalizedError, Sendable {
   case pdfNotFound
   case pdfEmpty
   /// The source file couldn't be decoded as an image.
