@@ -257,4 +257,57 @@ struct ContentsTests {
     #expect(decoded.images.isEmpty)
     #expect(decoded.info == nil)
   }
+
+  @Test func xcode16AppearancesArePreservedOnRoundTrip() throws {
+    let rawJSON = """
+    {
+      "images" : [
+        {
+          "idiom" : "universal",
+          "platform" : "ios",
+          "size" : "1024x1024"
+        },
+        {
+          "appearances" : [
+            {
+              "appearance" : "luminosity",
+              "value" : "dark"
+            }
+          ],
+          "idiom" : "universal",
+          "platform" : "ios",
+          "size" : "1024x1024"
+        },
+        {
+          "appearances" : [
+            {
+              "appearance" : "luminosity",
+              "value" : "tinted"
+            }
+          ],
+          "idiom" : "universal",
+          "platform" : "ios",
+          "size" : "1024x1024"
+        }
+      ],
+      "info" : {
+        "author" : "xcode",
+        "version" : 1
+      }
+    }
+    """
+
+    let decoded = try JSONDecoder().decode(Contents.self, from: Data(rawJSON.utf8))
+    #expect(decoded.images.count == 3)
+    #expect(decoded.images[0].appearances == nil)
+    #expect(decoded.images[1].appearances == [ImageAppearance(appearance: "luminosity", value: "dark")])
+    #expect(decoded.images[2].appearances == [ImageAppearance(appearance: "luminosity", value: "tinted")])
+    #expect(decoded.images[1].outputName == "universal_1024x1024_ios_dark")
+    #expect(decoded.images[2].outputName == "universal_1024x1024_ios_tinted")
+
+    let reEncoded = try JSONEncoder().encode(decoded)
+    let reDecoded = try JSONDecoder().decode(Contents.self, from: reEncoded)
+    #expect(reDecoded.images[1].appearances == [ImageAppearance(appearance: "luminosity", value: "dark")])
+    #expect(reDecoded.images[2].appearances == [ImageAppearance(appearance: "luminosity", value: "tinted")])
+  }
 }

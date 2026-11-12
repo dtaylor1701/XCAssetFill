@@ -113,4 +113,130 @@ struct XCAFillTests {
 
     #expect(written == 0)
   }
+
+  @Test func fillPrunesDisallowedIdiomsDeletesOrphanPNGsAndPreservesXcode16Appearances() throws {
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let iconSet = tempDir.appendingPathComponent("AppIcon.appiconset")
+    try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let pdfSourceURL = tempDir.appendingPathComponent("source.pdf")
+    try TestImageHelper.createTestPDF(at: pdfSourceURL, width: 512, height: 512)
+
+    // Pre-populate stale macOS PNGs on disk
+    try Data("stale".utf8).write(to: iconSet.appendingPathComponent("mac_16x16_1x.png"))
+    try Data("stale".utf8).write(to: iconSet.appendingPathComponent("mac_512x512_2x.png"))
+
+    let contents = """
+    {
+      "images" : [
+        {
+          "filename" : "mac_512x512_2x.png",
+          "idiom" : "universal",
+          "platform" : "ios",
+          "size" : "1024x1024"
+        },
+        {
+          "appearances" : [
+            {
+              "appearance" : "luminosity",
+              "value" : "dark"
+            }
+          ],
+          "idiom" : "universal",
+          "platform" : "ios",
+          "size" : "1024x1024"
+        },
+        {
+          "appearances" : [
+            {
+              "appearance" : "luminosity",
+              "value" : "tinted"
+            }
+          ],
+          "idiom" : "universal",
+          "platform" : "ios",
+          "size" : "1024x1024"
+        },
+        {
+          "filename" : "mac_16x16_1x.png",
+          "idiom" : "mac",
+          "scale" : "1x",
+          "size" : "16x16"
+        }
+      ],
+      "info" : {
+        "author" : "xcode",
+        "version" : 1
+      }
+    }
+    """
+    try Data(contents.utf8).write(to: iconSet.appendingPathComponent("Contents.json"))
+
+    let written = try XCAssetFill.fill(
+      assetsFolderURL: iconSet,
+      sourceIconURL: pdfSourceURL,
+      allowedIdioms: [.iPhone, .iPad, .iOSMarketing, .universal]
+    )
+
+    #expect(written == 1)
+
+    let updatedData = try Data(contentsOf: iconSet.appendingPathComponent("Contents.json"))
+    let updatedContents = try JSONDecoder().decode(Contents.self, from: updatedData)
+    #expect(updatedContents.images.count == 3)
+    #expect(updatedContents.images[0].idiom == "universal")
+    #expect(updatedContents.images[0].filename == "universal_1024x1024_ios.png")
+    #expect(updatedContents.images[1].appearances == [ImageAppearance(appearance: "luminosity", value: "dark")])
+    #expect(updatedContents.images[1].filename == nil)
+    #expect(updatedContents.images[2].appearances == [ImageAppearance(appearance: "luminosity", value: "tinted")])
+    #expect(updatedContents.images[2].filename == nil)
+
+    let pngs = try FileManager.default.contentsOfDirectory(atPath: iconSet.path).filter { $0.hasSuffix(".png") }
+    #expect(pngs == ["universal_1024x1024_ios.png"])
+  }
+
+  @Test func fillPrunesUnknownIdiomsAndHandlesEmptyAppearancesArray() throws {
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let iconSet = tempDir.appendingPathComponent("AppIcon.appiconset")
+    try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let sourceURL = tempDir.appendingPathComponent("source.png")
+    try TestImageHelper.createTestPNG(at: sourceURL, width: 64, height: 64)
+
+    let contents = """
+    {
+      "images" : [
+        {
+          "appearances" : [],
+          "idiom" : "universal",
+          "platform" : "ios",
+          "size" : "64x64"
+        },
+        {
+          "filename" : "car_60x60.png",
+          "idiom" : "car",
+          "scale" : "2x",
+          "size" : "60x60"
+        }
+      ],
+      "info" : {"author" : "xcode", "version" : 1}
+    }
+    """
+    try Data(contents.utf8).write(to: iconSet.appendingPathComponent("Contents.json"))
+    try Data("stale".utf8).write(to: iconSet.appendingPathComponent("car_60x60.png"))
+
+    let written = try XCAssetFill.fill(
+      assetsFolderURL: iconSet,
+      sourceIconURL: sourceURL,
+      allowedIdioms: [.universal]
+    )
+
+    #expect(written == 1)
+    let updatedData = try Data(contentsOf: iconSet.appendingPathComponent("Contents.json"))
+    let updatedContents = try JSONDecoder().decode(Contents.self, from: updatedData)
+    #expect(updatedContents.images.count == 1)
+    #expect(updatedContents.images[0].filename == "universal_64x64_ios.png")
+    #expect(!FileManager.default.fileExists(atPath: iconSet.appendingPathComponent("car_60x60.png").path))
+  }
 }
